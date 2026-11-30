@@ -24,6 +24,7 @@ import {
 import { File as DiffsFile, FileDiff } from '@pierre/diffs'
 import { Editor } from '@pierre/diffs/edit'
 import { FileTree } from '@pierre/trees'
+import type { FileTreeDirectoryHandle } from '@pierre/trees'
 import { useMediaQuery, useWindowSize } from '@vueuse/core'
 import { marked } from 'marked'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
@@ -232,7 +233,7 @@ const searchHits = computed<SearchHit[]>(() => {
 
 function openHit(hit: SearchHit): void {
   searchQuery.value = ''
-  void openFile(hit.file.id)
+  void openFile(hit.file.id, 'center')
 }
 
 let copiedTimer: ReturnType<typeof setTimeout> | undefined
@@ -311,20 +312,42 @@ function handleEdit(text: string): void {
   if (wasDirty !== (scratch.value[file.id] !== undefined)) syncTreeStatus()
 }
 
-async function openFile(id: string): Promise<void> {
+async function openFile(id: string, offset: 'nearest' | 'center' = 'nearest'): Promise<void> {
   treeOpen.value = false
 
   const file = props.files.find((item) => item.id === id)
-  if (!file || id === selectedId.value) return
+  if (!file) return
 
-  selectedId.value = id
-  content.value = scratch.value[id] ?? file.content
-  mode.value = 'edit'
+  if (id !== selectedId.value) {
+    selectedId.value = id
+    content.value = scratch.value[id] ?? file.content
+    mode.value = 'edit'
 
-  await nextTick()
-  renderFile()
+    await nextTick()
+    renderFile()
+  }
 
-  tree.value?.scrollToPath(treePathById.get(id) ?? id, { offset: 'nearest' })
+  revealInTree(id, offset)
+}
+
+function revealInTree(id: string, offset: 'nearest' | 'center'): void {
+  const instance = tree.value
+  if (!instance) return
+
+  const path = treePathById.get(id) ?? id
+  const segments = path.split('/')
+
+  for (let depth = 1; depth < segments.length; depth++) {
+    const parent = instance.getItem(segments.slice(0, depth).join('/')) as FileTreeDirectoryHandle | null
+    if (parent && !parent.isExpanded()) parent.expand()
+  }
+
+  for (const selected of instance.getSelectedPaths()) {
+    if (selected !== path) instance.getItem(selected)?.deselect()
+  }
+
+  instance.getItem(path)?.select()
+  instance.scrollToPath(path, { offset })
 }
 
 function resetFile(): void {
@@ -1359,6 +1382,16 @@ onBeforeUnmount(() => {
   .sidebar-count {
     color: #8b949e;
     background: #21262d;
+  }
+
+  .search-input {
+    border-color: #30363d;
+    color: #e6edf3;
+    background: #000;
+  }
+
+  .search-input::placeholder {
+    color: #6e7681;
   }
 
   .sidebar-foot {

@@ -73,3 +73,4 @@
 - 面板尺寸存在 `localStorage.voisEditorLayout`，只存用户的偏好。视口放不下时的夹取只在渲染时做（`clampSidebarWidth`），不写回存储，所以小屏幕上开过页面不会改掉桌面上的设置。读写都走 `readLayout` 和 `writeLayout`，存储被禁用时退回默认值，不报错。
 - 侧栏上限取「视口的 60%」和「视口减去 `MAIN_MIN_WIDTH`」中较小的那个。后一条保证主区域放得下工具栏，改工具栏里的按钮时要一并核对 `MAIN_MIN_WIDTH`。
 - 拖拽条是 `role="separator"`，支持左右方向键和双击复位。新增可拖拽的边时要把这两样一起加上。
+- 文件树的选中项不会自动跟随编辑器里的文件。打开文件的入口都要走 `openFile`，它负责展开父目录、选中对应的行并滚入视野（`revealInTree`）。搜索结果跳转传 `'center'`，在树里点击用 `'nearest'`，可见的行不会因此移动。

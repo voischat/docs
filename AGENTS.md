@@ -52,3 +52,14 @@
 
 - 本站是纯静态构建，无 SSR / 中间件：不要引入任何依赖服务端语言检测（如 `Accept-Language` 请求头协商）的方案，dev 下能跑不代表部署后有效
 - 不要在 `src/pages/` 下放非路由的辅助模块（如曾经的 `intl/docs.ts`）——它会被 Astro 当成 endpoint 生成假路由并告警。共享逻辑放 `src/shared/`
+
+## 编辑器历史对比
+
+编辑器（根页与 `/editor`）的「历史」视图按 git 提交历史对比同一篇文档的两个版本。
+
+- 版本数据在构建期生成。`src/shared/editor-history-git.ts` 对每个文档源文件跑一次 `git log --follow --raw`，按 blob id 折叠掉没有改动内容的 commit（纯改名、原样复制），版本记在引入该内容的 commit 上，再用一次 `git cat-file --batch` 读正文。每个版本只有 `sha`、`date`、`subject`、`content` 四个字段。
+- 数据按需下发。静态 endpoint `src/pages/editor-history/[...id].json.ts` 为每篇文档生成 `editor-history/<文档 id>.json`，页面打开「历史」时才请求。不要把历史数据内联进编辑器页。
+- 地址栏是可分享状态的唯一来源：`?file=<文档 id>&from=<短 sha>&to=<短 sha>`，用 `history.replaceState` 写入。带 `from`、`to` 打开时直接进入「历史」视图。区间选择的规则在 `src/shared/editor-history.ts` 的 `pickHistoryRange`。
+- 读不到 git 时（不是仓库、shallow clone、源文件还没提交）返回空列表，页面显示「没有可对比的历史版本」，构建不能因此失败。
+- Workers Builds 只克隆最新一次提交。`scripts/stage.ts` 在构建前执行 `git fetch --unshallow` 补全历史，补不全也照常部署。所以只有走 `pnpm build:deploy` 的构建有历史，在 shallow clone 里直接跑 `pnpm build` 得到的历史视图是空的。
+- `editor-history-git.ts` 依赖 `node:child_process`，只能被 endpoint 导入，不要进入客户端运行时。`pnpm test` 用临时 git 仓库覆盖它。

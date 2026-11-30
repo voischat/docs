@@ -1,5 +1,14 @@
 <script setup lang="ts">
 import type { EditorFile } from '~/shared/editor-types'
+import type { DocVersion, HistoryQuery, HistoryRange } from '~/shared/editor-history'
+import {
+  pickHistoryRange,
+  previousChangeRange,
+  rangeTargets,
+  resolveHistoryRange,
+  versionsOlderThan,
+  versionIndex,
+} from '~/shared/editor-history'
 import { File as DiffsFile, FileDiff } from '@pierre/diffs'
 import { Editor } from '@pierre/diffs/edit'
 import { FileTree } from '@pierre/trees'
@@ -24,37 +33,58 @@ if (typeof window !== 'undefined') {
 watch(themeName, (name) => {
   fileView.value?.setOptions({ ...fileView.value.options, theme: name })
   diffView.value?.setOptions({ ...diffView.value.options, theme: name })
+  historyView.value?.setOptions({ ...historyView.value.options, theme: name })
 })
 
 const treeEl = ref<HTMLElement>()
 const editorEl = ref<HTMLElement>()
 const diffEl = ref<HTMLElement>()
+const historyPaneEl = ref<HTMLElement>()
+const historyEl = ref<HTMLElement>()
 
 const tree = shallowRef<FileTree>()
 const fileView = shallowRef<DiffsFile>()
 const editor = shallowRef<Editor<'file'>>()
 const diffView = shallowRef<FileDiff>()
+const historyView = shallowRef<FileDiff>()
 
 /** 当前页面内的临时改写,不落盘,刷新即还原 */
 const scratch = ref<Record<string, string>>({})
-const selectedId = ref(props.files[0]?.id ?? '')
-const content = ref(props.files[0]?.content ?? '')
-const mode = ref<'edit' | 'diff'>('edit')
+
+// ?file= 深链直接定位到指定文件(兼容历史链接),没带时打开第一篇
+const search = new URLSearchParams(location.search)
+const opened = props.files.find((file) => file.id === search.get('file')) ?? props.files[0]
+const linkQuery: HistoryQuery = { from: search.get('from') || null, to: search.get('to') || null }
+const fromLink = linkQuery.from !== null || linkQuery.to !== null
+
+const selectedId = ref(opened?.id ?? '')
+const content = ref(opened?.content ?? '')
+const mode = ref<'edit' | 'diff' | 'history'>(fromLink ? 'history' : 'edit')
 const error = ref('')
 const copied = ref(false)
+
+const versions = shallowRef<DocVersion[] | null>(null)
+const historyError = ref('')
+const range = ref<HistoryRange | null>(
+  linkQuery.from && linkQuery.to ? { from: linkQuery.from, to: linkQuery.to } : null,
+)
+const linkMissed = ref(false)
+
+const versionRequests = new Map<string, Promise<DocVersion[]>>()
 
 const current = computed(() => props.files.find((file) => file.id === selectedId.value))
 const dirty = computed(() => !!current.value && content.value !== current.value.content)
 const previewHtml = computed(() => marked.parse(stripFrontmatter(content.value), { async: false }) as string)
 const modifiedIds = computed(() => Object.keys(scratch.value))
 
+const BASE = import.meta.env.BASE_URL.replace(/\/$/, '')
+
 // 当前文件对应的线上文档路由:intl/<文档>/<语言>.md → /intl/<文档>,pages/<路径>.md → /<路径>
 const docHref = computed(() => {
   const id = current.value?.id
   if (!id) return null
-  const base = import.meta.env.BASE_URL.replace(/\/$/, '')
-  if (id.startsWith('intl/')) return `${base}/intl/${id.slice('intl/'.length).replace(/\/[^/]+\.md$/, '')}`
-  if (id.startsWith('pages/')) return `${base}/${id.slice('pages/'.length).replace(/\.md$/, '')}`
+  if (id.startsWith('intl/')) return `${BASE}/intl/${id.slice('intl/'.length).replace(/\/[^/]+\.md$/, '')}`
+  if (id.startsWith('pages/')) return `${BASE}/${id.slice('pages/'.length).replace(/\.md$/, '')}`
   return null
 })
 
@@ -270,15 +300,152 @@ async function showDiff(): Promise<void> {
   renderDiff()
 }
 
-onMounted(async () => {
-  // ?file= 深链:直接定位到指定文件(兼容历史链接)
-  const query = new URLSearchParams(location.search).get('file')
-  const deepFile = query ? props.files.find((file) => file.id === query) : undefined
-  if (deepFile) {
-    selectedId.value = deepFile.id
-    content.value = deepFile.content
+function fetchVersions(file: EditorFile): Promise<DocVersion[]> {
+  let request = versionRequests.get(file.id)
+  if (!request) {
+    const id = file.id.split('/').map(encodeURIComponent).join('/')
+    request = fetch(`${BASE}/editor-history/${id}.json`).then(async (response) => {
+      if (!response.ok) throw new Error(`HTTP ${response.status}`)
+      return (await response.json()) as DocVersion[]
+    })
+    request = request.catch((reason: unknown) => {
+      versionRequests.delete(file.id)
+      throw reason
+    })
+    versionRequests.set(file.id, request)
+  }
+  return request
+}
+
+async function showHistory(query: HistoryQuery = { from: null, to: null }): Promise<void> {
+  const file = current.value
+  if (!file) return
+
+  mode.value = 'history'
+  versions.value = null
+  historyError.value = ''
+  linkMissed.value = false
+
+  let loaded: DocVersion[]
+  try {
+    loaded = await fetchVersions(file)
+  } catch {
+    if (current.value?.id === file.id) historyError.value = '历史版本加载失败'
+    return
   }
 
+  if (current.value?.id !== file.id) return
+
+  versions.value = loaded
+  const picked = pickHistoryRange(loaded, query)
+  linkMissed.value = (query.from !== null || query.to !== null) && picked === null
+  range.value = linkMissed.value ? pickHistoryRange(loaded, { from: null, to: null }) : picked
+}
+
+const toOptions = computed(() => rangeTargets(versions.value ?? []))
+
+const fromOptions = computed(() => {
+  const list = versions.value
+  const to = range.value?.to
+  return list && to ? versionsOlderThan(list, to) : []
+})
+
+const historySides = computed(() => {
+  const list = versions.value
+  const active = range.value
+  if (!list || !active) return null
+  const from = list[versionIndex(list, active.from)]
+  const to = list[versionIndex(list, active.to)]
+  return from && to ? { from, to } : null
+})
+
+const historyNotice = computed<string | null>(() => {
+  if (historyError.value) return historyError.value
+  if (versions.value === null) return '正在加载历史版本…'
+  if (versions.value.length < 2) {
+    return linkMissed.value ? '链接里的版本在当前构建里找不到' : '没有可对比的历史版本'
+  }
+  const sides = historySides.value
+  if (!sides) return '请选择要对比的版本'
+  if (sides.from.content === sides.to.content) return '没有改动'
+  return null
+})
+
+function versionLabel(version: DocVersion): string {
+  return `${version.sha.slice(0, 7)} · ${version.date.slice(0, 10)} · ${version.subject}`
+}
+
+function changeHistoryTo(event: Event): void {
+  const list = versions.value
+  const active = range.value
+  if (!list || !active) return
+  const to = (event.target as HTMLSelectElement).value
+  linkMissed.value = false
+  range.value = resolveHistoryRange(list, active.from, to) ?? previousChangeRange(list, to)
+}
+
+function changeHistoryFrom(event: Event): void {
+  const active = range.value
+  if (!active) return
+  linkMissed.value = false
+  range.value = { from: (event.target as HTMLSelectElement).value, to: active.to }
+}
+
+function renderHistory(): void {
+  const host = historyEl.value
+  const sides = historySides.value
+  if (!host || !sides) return
+
+  if (sides.from.content === sides.to.content) {
+    host.replaceChildren()
+    return
+  }
+
+  if (!historyView.value) {
+    historyView.value = new FileDiff({
+      theme: themeName.value,
+      diffStyle: 'unified',
+      overflow: 'wrap',
+      disableFileHeader: true,
+    })
+  }
+
+  historyView.value.render({
+    oldFile: { name: current.value?.id ?? '', contents: sides.from.content },
+    newFile: { name: current.value?.id ?? '', contents: sides.to.content },
+    containerWrapper: host,
+  })
+  historyPaneEl.value?.scrollTo({ top: 0 })
+}
+
+watch(mode, (value) => {
+  if (value !== 'history') range.value = null
+})
+
+watch(
+  [range, versions, mode],
+  () => {
+    if (mode.value !== 'history' || historyNotice.value !== null) return
+    renderHistory()
+  },
+  { flush: 'post' },
+)
+
+function syncLocation(): void {
+  const file = current.value
+  if (!file) return
+
+  const id = encodeURIComponent(file.id).replaceAll('%2F', '/')
+  let query = `?file=${id}`
+  const active = mode.value === 'history' ? range.value : null
+  if (active) query += `&from=${active.from.slice(0, 7)}&to=${active.to.slice(0, 7)}`
+
+  window.history.replaceState(null, '', `${location.pathname}${query}${location.hash}`)
+}
+
+watch([current, mode, range], syncLocation, { immediate: true })
+
+onMounted(async () => {
   const id = selectedId.value
 
   tree.value = new FileTree({
@@ -324,6 +491,8 @@ onMounted(async () => {
   } catch (reason) {
     error.value = `编辑器加载失败:${reason instanceof Error ? reason.message : String(reason)}`
   }
+
+  if (fromLink) await showHistory(linkQuery)
 })
 
 onBeforeUnmount(() => {
@@ -332,6 +501,7 @@ onBeforeUnmount(() => {
   editor.value?.cleanUp('discard')
   fileView.value?.cleanUp()
   diffView.value?.cleanUp()
+  historyView.value?.cleanUp()
   tree.value?.cleanUp()
 })
 </script>
@@ -404,11 +574,19 @@ onBeforeUnmount(() => {
             >
               Diff
             </button>
+            <button
+              type="button"
+              :class="{ active: mode === 'history' }"
+              :aria-pressed="mode === 'history'"
+              @click="showHistory()"
+            >
+              历史
+            </button>
           </div>
         </div>
       </header>
 
-      <section class="panes" :class="{ diff: mode === 'diff' }">
+      <section class="panes" :class="{ diff: mode !== 'edit' }">
         <div v-show="mode === 'edit'" class="pane editor-pane">
           <div ref="editorEl" class="diffs-host" />
         </div>
@@ -420,6 +598,28 @@ onBeforeUnmount(() => {
         <div v-show="mode === 'diff'" class="pane diff-pane">
           <div v-if="!dirty" class="no-diff">没有改动</div>
           <div ref="diffEl" class="diffs-host" />
+        </div>
+
+        <div v-show="mode === 'history'" ref="historyPaneEl" class="pane history-pane">
+          <div v-if="range && versions" class="history-bar">
+            <span>从</span>
+            <select :value="range.from" aria-label="较早的版本" @change="changeHistoryFrom">
+              <option v-for="version in fromOptions" :key="version.sha" :value="version.sha">
+                {{ versionLabel(version) }}
+              </option>
+            </select>
+            <span>→</span>
+            <span>到</span>
+            <select :value="range.to" aria-label="较新的版本" @change="changeHistoryTo">
+              <option v-for="version in toOptions" :key="version.sha" :value="version.sha">
+                {{ versionLabel(version) }}
+              </option>
+            </select>
+            <span v-if="linkMissed" class="history-hint">链接里的版本在当前构建里找不到,已显示默认对比</span>
+          </div>
+
+          <div v-if="historyNotice" class="history-note">{{ historyNotice }}</div>
+          <div v-show="!historyNotice" ref="historyEl" class="diffs-host" />
         </div>
 
         <div v-if="!current" class="pane empty-state">从左侧选择一篇文档</div>
@@ -731,7 +931,8 @@ onBeforeUnmount(() => {
 }
 
 .editor-pane,
-.diff-pane {
+.diff-pane,
+.history-pane {
   overflow: auto;
 }
 
@@ -765,6 +966,51 @@ onBeforeUnmount(() => {
 
 .no-diff + .diffs-host {
   display: none;
+}
+
+.history-bar {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  border-bottom: 1px solid #e5e7eb;
+  color: #6b7280;
+  background: #fff;
+  font-size: 12px;
+}
+
+.history-bar select {
+  min-width: 0;
+  max-width: 360px;
+  padding: 4px 8px;
+  border: 1px solid #e5e7eb;
+  border-radius: 6px;
+  color: #1f2328;
+  background: #fff;
+  font: inherit;
+  font-size: 12px;
+}
+
+.history-hint {
+  margin-left: auto;
+  padding: 2px 8px;
+  border-radius: 999px;
+  color: #92400e;
+  background: #fef3c7;
+  font-size: 11px;
+}
+
+.history-note {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 64px 16px;
+  color: #9ca3af;
+  font-size: 13px;
 }
 
 .error {
@@ -870,6 +1116,27 @@ onBeforeUnmount(() => {
 
   .no-diff,
   .empty-state {
+    color: #6e7681;
+  }
+
+  .history-bar {
+    border-bottom-color: #30363d;
+    color: #8b949e;
+    background: #0d1117;
+  }
+
+  .history-bar select {
+    border-color: #30363d;
+    color: #e6edf3;
+    background: #010409;
+  }
+
+  .history-hint {
+    color: #f0c36d;
+    background: rgb(129 74 8 / 0.4);
+  }
+
+  .history-note {
     color: #6e7681;
   }
 

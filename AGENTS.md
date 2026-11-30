@@ -63,3 +63,13 @@
 - 读不到 git 时（不是仓库、shallow clone、源文件还没提交）返回空列表，页面显示「没有可对比的历史版本」，构建不能因此失败。
 - Workers Builds 只克隆最新一次提交。`scripts/stage.ts` 在构建前执行 `git fetch --unshallow` 补全历史，补不全也照常部署。所以只有走 `pnpm build:deploy` 的构建有历史，在 shallow clone 里直接跑 `pnpm build` 得到的历史视图是空的。
 - `editor-history-git.ts` 依赖 `node:child_process`，只能被 endpoint 导入，不要进入客户端运行时。`pnpm test` 用临时 git 仓库覆盖它。
+
+## 编辑器布局
+
+编辑器（`src/components/editor/EditorApp.vue`）在 768px 及以上是三栏，文件树和编辑区各有一条拖拽条。更窄时文件树变成抽屉，一次只显示一个面板。
+
+- 断点数值在 `src/shared/editor-layout.ts` 的 `MOBILE_MAX_WIDTH`，`EditorApp.vue` 里的 `@media (max-width: 767px)` 用的是同一个数。改断点要两处一起改。
+- `mode` 一个变量决定显示哪个面板，取值是 `edit`、`preview`、`diff`、`history`。`preview` 只在手机上可达，视口变宽后会自动回到 `edit`。新增面板时给它加一个取值，不要另起一个要和 `mode` 保持同步的变量。
+- 面板尺寸存在 `localStorage.voisEditorLayout`，只存用户的偏好。视口放不下时的夹取只在渲染时做（`clampSidebarWidth`），不写回存储，所以小屏幕上开过页面不会改掉桌面上的设置。读写都走 `readLayout` 和 `writeLayout`，存储被禁用时退回默认值，不报错。
+- 侧栏上限取「视口的 60%」和「视口减去 `MAIN_MIN_WIDTH`」中较小的那个。后一条保证主区域放得下工具栏，改工具栏里的按钮时要一并核对 `MAIN_MIN_WIDTH`。
+- 拖拽条是 `role="separator"`，支持左右方向键和双击复位。新增可拖拽的边时要把这两样一起加上。

@@ -9,11 +9,24 @@ import {
   versionsOlderThan,
   versionIndex,
 } from '~/shared/editor-history'
+import {
+  clampSidebarWidth,
+  clampSplit,
+  MOBILE_MAX_WIDTH,
+  readLayout,
+  SIDEBAR_DEFAULT,
+  SIDEBAR_MIN,
+  SPLIT_DEFAULT,
+  SPLIT_MAX,
+  SPLIT_MIN,
+  writeLayout,
+} from '~/shared/editor-layout'
 import { File as DiffsFile, FileDiff } from '@pierre/diffs'
 import { Editor } from '@pierre/diffs/edit'
 import { FileTree } from '@pierre/trees'
+import { useMediaQuery, useWindowSize } from '@vueuse/core'
 import { marked } from 'marked'
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
 
 const props = defineProps<{ files: EditorFile[] }>()
 
@@ -41,6 +54,7 @@ const editorEl = ref<HTMLElement>()
 const diffEl = ref<HTMLElement>()
 const historyPaneEl = ref<HTMLElement>()
 const historyEl = ref<HTMLElement>()
+const panesEl = ref<HTMLElement>()
 
 const tree = shallowRef<FileTree>()
 const fileView = shallowRef<DiffsFile>()
@@ -59,9 +73,92 @@ const fromLink = linkQuery.from !== null || linkQuery.to !== null
 
 const selectedId = ref(opened?.id ?? '')
 const content = ref(opened?.content ?? '')
-const mode = ref<'edit' | 'diff' | 'history'>(fromLink ? 'history' : 'edit')
+const mode = ref<'edit' | 'preview' | 'diff' | 'history'>(fromLink ? 'history' : 'edit')
 const error = ref('')
 const copied = ref(false)
+const isMobile = useMediaQuery(`(max-width: ${MOBILE_MAX_WIDTH}px)`)
+const treeOpen = ref(false)
+
+const preferred = reactive(readLayout(localStorage))
+
+watch(preferred, () => writeLayout(localStorage, preferred), { deep: true })
+
+const { width: windowWidth } = useWindowSize()
+
+const renderedSidebarWidth = computed(() => clampSidebarWidth(preferred.sidebar, windowWidth.value))
+
+watch(isMobile, (mobile) => {
+  if (!mobile && mode.value === 'preview') mode.value = 'edit'
+})
+
+type ResizeTarget = 'sidebar' | 'split'
+
+const RESIZE_STEP: Record<ResizeTarget, number> = { sidebar: 16, split: 2 }
+
+const resizing = ref<ResizeTarget | null>(null)
+let stopResize: (() => void) | undefined
+
+function startResize(target: ResizeTarget, event: PointerEvent): void {
+  if (event.button !== 0) return
+
+  const handle = event.currentTarget as HTMLElement
+  const startX = event.clientX
+  const startSidebar = renderedSidebarWidth.value
+  const startSplit = preferred.split
+  const panesWidth = panesEl.value?.getBoundingClientRect().width ?? 0
+
+  const onMove = (move: PointerEvent) => {
+    const distance = move.clientX - startX
+    if (target === 'sidebar') {
+      preferred.sidebar = clampSidebarWidth(startSidebar + distance, window.innerWidth)
+    } else if (panesWidth > 0) {
+      preferred.split = clampSplit(startSplit + (distance / panesWidth) * 100)
+    }
+  }
+
+  const finish = () => {
+    handle.removeEventListener('pointermove', onMove)
+    handle.removeEventListener('pointerup', finish)
+    handle.removeEventListener('pointercancel', finish)
+    handle.removeEventListener('lostpointercapture', finish)
+    document.body.classList.remove('resizing')
+    resizing.value = null
+    stopResize = undefined
+  }
+
+  handle.setPointerCapture(event.pointerId)
+  handle.addEventListener('pointermove', onMove)
+  handle.addEventListener('pointerup', finish)
+  handle.addEventListener('pointercancel', finish)
+  handle.addEventListener('lostpointercapture', finish)
+  document.body.classList.add('resizing')
+  resizing.value = target
+  stopResize = finish
+}
+
+function nudgeResize(target: ResizeTarget, direction: -1 | 1): void {
+  const change = RESIZE_STEP[target] * direction
+  if (target === 'sidebar') {
+    preferred.sidebar = clampSidebarWidth(renderedSidebarWidth.value + change, window.innerWidth)
+  } else {
+    preferred.split = clampSplit(preferred.split + change)
+  }
+}
+
+function onResizeKey(target: ResizeTarget, event: KeyboardEvent): void {
+  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+  event.preventDefault()
+  nudgeResize(target, event.key === 'ArrowLeft' ? -1 : 1)
+}
+
+function resetResize(target: ResizeTarget): void {
+  if (target === 'sidebar') preferred.sidebar = clampSidebarWidth(SIDEBAR_DEFAULT, window.innerWidth)
+  else preferred.split = SPLIT_DEFAULT
+}
+
+function closeTreeOnEscape(event: KeyboardEvent): void {
+  if (event.key === 'Escape') treeOpen.value = false
+}
 
 const versions = shallowRef<DocVersion[] | null>(null)
 const historyError = ref('')
@@ -215,6 +312,8 @@ function handleEdit(text: string): void {
 }
 
 async function openFile(id: string): Promise<void> {
+  treeOpen.value = false
+
   const file = props.files.find((item) => item.id === id)
   if (!file || id === selectedId.value) return
 
@@ -446,6 +545,7 @@ function syncLocation(): void {
 watch([current, mode, range], syncLocation, { immediate: true })
 
 onMounted(async () => {
+  window.addEventListener('keydown', closeTreeOnEscape)
   const id = selectedId.value
 
   tree.value = new FileTree({
@@ -496,6 +596,8 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  window.removeEventListener('keydown', closeTreeOnEscape)
+  stopResize?.()
   clearTimeout(copiedTimer)
   treeTitleObserver?.disconnect()
   editor.value?.cleanUp('discard')
@@ -507,8 +609,8 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="app">
-    <aside class="sidebar">
+  <div class="app" :class="{ 'tree-open': treeOpen }">
+    <aside class="sidebar" :style="isMobile ? undefined : { width: `${renderedSidebarWidth}px` }">
       <div class="sidebar-head">
         <span class="sidebar-title">文档</span>
         <span class="sidebar-count">{{ files.length }}</span>
@@ -544,8 +646,35 @@ onBeforeUnmount(() => {
       <div class="sidebar-foot">修改仅在本页生效,不会保存到仓库</div>
     </aside>
 
+    <div
+      v-if="!isMobile"
+      class="handle sidebar-handle"
+      :class="{ active: resizing === 'sidebar' }"
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="调整文件树宽度"
+      :aria-valuenow="renderedSidebarWidth"
+      :aria-valuemin="SIDEBAR_MIN"
+      :aria-valuemax="clampSidebarWidth(Infinity, windowWidth)"
+      tabindex="0"
+      @pointerdown="startResize('sidebar', $event)"
+      @keydown="onResizeKey('sidebar', $event)"
+      @dblclick="resetResize('sidebar')"
+    ></div>
+
     <main class="main">
       <header class="toolbar">
+        <button
+          v-if="isMobile"
+          type="button"
+          class="menu-btn"
+          aria-label="打开文件树"
+          :aria-expanded="treeOpen"
+          @click="treeOpen = true"
+        >
+          ☰
+        </button>
+
         <div class="path">
           <span class="path-text" :title="current?.sourcePath">{{ current?.id ?? '未选择文档' }}</span>
           <span v-if="dirty" class="dirty-chip">临时修改</span>
@@ -554,7 +683,11 @@ onBeforeUnmount(() => {
         <div class="actions">
           <a v-if="docHref" class="text-btn" :href="docHref" target="_blank" rel="noopener noreferrer">查看文档</a>
           <button type="button" class="copy-btn" :class="{ copied }" @click="copySource">
-            {{ copied ? '已复制' : '复制 Markdown' }}
+            <template v-if="copied">已复制</template>
+            <template v-else>
+              <span class="copy-label-full">复制 Markdown</span>
+              <span class="copy-label-short">复制</span>
+            </template>
           </button>
           <button v-if="dirty" type="button" class="text-btn" @click="resetFile">还原</button>
           <div class="segmented" role="group" aria-label="视图">
@@ -565,6 +698,15 @@ onBeforeUnmount(() => {
               @click="mode = 'edit'"
             >
               编辑
+            </button>
+            <button
+              v-if="isMobile"
+              type="button"
+              :class="{ active: mode === 'preview' }"
+              :aria-pressed="mode === 'preview'"
+              @click="mode = 'preview'"
+            >
+              预览
             </button>
             <button
               type="button"
@@ -586,12 +728,34 @@ onBeforeUnmount(() => {
         </div>
       </header>
 
-      <section class="panes" :class="{ diff: mode !== 'edit' }">
+      <section
+        ref="panesEl"
+        class="panes"
+        :class="{ split: mode === 'edit' || mode === 'preview' }"
+        :style="{ '--split': `${preferred.split}%` }"
+      >
         <div v-show="mode === 'edit'" class="pane editor-pane">
           <div ref="editorEl" class="diffs-host" />
         </div>
 
-        <div v-show="mode === 'edit'" class="pane preview-pane">
+        <div
+          v-if="!isMobile"
+          v-show="mode === 'edit'"
+          class="handle split-handle"
+          :class="{ active: resizing === 'split' }"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="调整编辑与预览的宽度"
+          :aria-valuenow="Math.round(preferred.split)"
+          :aria-valuemin="SPLIT_MIN"
+          :aria-valuemax="SPLIT_MAX"
+          tabindex="0"
+          @pointerdown="startResize('split', $event)"
+          @keydown="onResizeKey('split', $event)"
+          @dblclick="resetResize('split')"
+        ></div>
+
+        <div v-show="mode === 'preview' || (mode === 'edit' && !isMobile)" class="pane preview-pane">
           <div class="markdown-body" v-html="previewHtml" />
         </div>
 
@@ -629,14 +793,18 @@ onBeforeUnmount(() => {
         {{ error }}
       </div>
     </main>
+
+    <div v-if="isMobile && treeOpen" class="scrim" aria-hidden="true" @click="treeOpen = false"></div>
   </div>
 </template>
 
 <style scoped>
 .app {
+  box-sizing: border-box;
   display: grid;
-  grid-template-columns: 340px minmax(0, 1fr);
+  grid-template-columns: auto 6px minmax(0, 1fr);
   height: 100vh;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
   overflow: hidden;
   color: #1f2328;
   background: #fff;
@@ -648,7 +816,6 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  border-right: 1px solid #e5e7eb;
   background: #fafafa;
 }
 
@@ -797,9 +964,32 @@ onBeforeUnmount(() => {
   line-height: 1.5;
 }
 
+.handle {
+  width: 6px;
+  background: linear-gradient(to right, transparent 2.5px, #e5e7eb 2.5px, #e5e7eb 3.5px, transparent 3.5px);
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.handle:hover,
+.handle.active {
+  background: linear-gradient(to right, transparent 2px, #3b82f6 2px, #3b82f6 4px, transparent 4px);
+}
+
+.handle:focus-visible {
+  outline: 2px solid #3b82f6;
+  outline-offset: -1px;
+}
+
+:global(body.resizing) {
+  cursor: col-resize;
+  user-select: none;
+}
+
 .main {
   display: grid;
   grid-template-rows: 52px minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   min-width: 0;
   min-height: 0;
 }
@@ -859,6 +1049,10 @@ onBeforeUnmount(() => {
   background: #374151;
 }
 
+.copy-label-short {
+  display: none;
+}
+
 .copy-btn.copied {
   border-color: #a7f3d0;
   color: #065f46;
@@ -908,21 +1102,22 @@ onBeforeUnmount(() => {
 
 .copy-btn:focus-visible,
 .segmented button:focus-visible,
-.text-btn:focus-visible {
+.text-btn:focus-visible,
+.menu-btn:focus-visible {
   outline: 2px solid #3b82f6;
   outline-offset: 1px;
 }
 
 .panes {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   min-width: 0;
   min-height: 0;
   overflow: hidden;
 }
 
-.panes.diff {
-  grid-template-columns: minmax(0, 1fr);
+.panes.split {
+  grid-template-columns: var(--split, 50%) 6px minmax(0, 1fr);
 }
 
 .pane {
@@ -938,7 +1133,6 @@ onBeforeUnmount(() => {
 
 .preview-pane {
   overflow: auto;
-  border-left: 1px solid #e5e7eb;
 }
 
 .diffs-host {
@@ -1026,6 +1220,121 @@ onBeforeUnmount(() => {
   font-size: 12px;
 }
 
+@media (max-width: 767px) {
+  .app {
+    grid-template-columns: minmax(0, 1fr);
+    height: 100vh;
+    height: 100dvh;
+  }
+
+  .sidebar {
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 20;
+    width: min(85vw, 340px);
+    padding-top: env(safe-area-inset-top);
+    border-right: 1px solid #e5e7eb;
+    transform: translateX(-100%);
+    transition: transform 0.2s ease;
+    box-shadow: 0 0 24px rgb(0 0 0 / 0.12);
+  }
+
+  .app.tree-open .sidebar {
+    transform: translateX(0);
+  }
+
+  .scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 10;
+    background: rgb(0 0 0 / 0.4);
+  }
+
+  .main {
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  .toolbar {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto auto auto;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 12px;
+  }
+
+  .actions {
+    display: contents;
+  }
+
+  .menu-btn,
+  .copy-btn,
+  .text-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 40px;
+    padding: 0 10px;
+  }
+
+  .menu-btn {
+    border: 1px solid #e5e7eb;
+    border-radius: 6px;
+    color: #374151;
+    background: #fff;
+    font-size: 16px;
+    line-height: 1;
+    cursor: pointer;
+  }
+
+  .copy-label-full {
+    display: none;
+  }
+
+  .copy-label-short {
+    display: inline;
+  }
+
+  .dirty-chip {
+    display: none;
+  }
+
+  .segmented {
+    grid-column: 1 / -1;
+    width: 100%;
+  }
+
+  .segmented button {
+    flex: 1;
+    min-height: 40px;
+    padding: 0 8px;
+  }
+
+  .panes,
+  .panes.split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .preview-pane :deep(.markdown-body) {
+    padding: 16px;
+  }
+
+  .history-bar {
+    gap: 6px;
+    padding: 8px 12px;
+  }
+
+  .history-bar select {
+    flex: 1 1 140px;
+    max-width: 100%;
+  }
+
+  .history-hint {
+    margin-left: 0;
+  }
+}
+
 /* 深色模式:编辑器整页切换为暗色,Pierre 组件与树跟随主题 */
 @media (prefers-color-scheme: dark) {
   .app {
@@ -1110,8 +1419,19 @@ onBeforeUnmount(() => {
     box-shadow: 0 1px 2px rgb(0 0 0 / 0.4);
   }
 
-  .preview-pane {
-    border-left-color: #30363d;
+  .menu-btn {
+    border-color: #30363d;
+    color: #c9d1d9;
+    background: #010409;
+  }
+
+  .handle {
+    background: linear-gradient(to right, transparent 2.5px, #30363d 2.5px, #30363d 3.5px, transparent 3.5px);
+  }
+
+  .handle:hover,
+  .handle.active {
+    background: linear-gradient(to right, transparent 2px, #58a6ff 2px, #58a6ff 4px, transparent 4px);
   }
 
   .no-diff,

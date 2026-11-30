@@ -20,7 +20,7 @@
 
 编辑器（`/common/`）的「历史」视图按 git 提交历史对比同一篇文档的两个版本。地址栏的 `file`、`from`、`to` 参数记录当前打开的文件和选中的版本对，链接可以直接分享。
 
-版本列表在构建时从 git 读取，所以构建需要完整的提交历史。shallow clone 里读不到历史，「历史」视图会显示「没有可对比的历史版本」。
+版本列表在构建时从 git 读取，所以构建需要完整的提交历史。`pnpm build:deploy` 会在构建前把 shallow clone 补全，Workers Builds 和 `pnpm deploy` 都走这条路径。在 shallow clone 里直接运行 `pnpm build` 读不到历史，「历史」视图会显示「没有可对比的历史版本」。
 
 ## 部署与预览
 

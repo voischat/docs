@@ -24,10 +24,16 @@
 
 ## 部署与预览
 
-生产部署（手动）：构建并 stage 到 `dist-deploy/`，然后用仓库里的 `wrangler.jsonc` 部署到 Cloudflare Workers。
+Cloudflare Workers Builds 连接了本仓库，Worker 名是 `voischat-docs`。
+
+- 推送到 `main` 会自动构建并部署到生产环境。
+- 推送到其他分支会构建出一个预览环境，Cloudflare 在 PR 里评论 Preview URL。同一个分支的后续推送更新同一个地址。
+- 构建命令是 `pnpm build:deploy`，部署命令是 `pnpm exec wrangler deploy`，预览命令是 `pnpm exec wrangler preview`。
+
+手动部署生产环境仍然可用：
 
 ```sh
 pnpm deploy
 ```
 
-PR 预览由 Cloudflare Workers Builds 自动生成：在 Workers & Pages → voischat-docs → Settings → Build 连接仓库，并在 Settings → Build → Branch control 打开 Enable Preview Builds 即可。非 main 分支的每个 PR 都会构建并得到一个 Preview URL 评论。本地预览同链路可用 `pnpm deploy:preview`（stage 后运行 `wrangler preview`）。
+本地预览同链路可用 `pnpm deploy:preview`（stage 后运行 `wrangler preview`）。

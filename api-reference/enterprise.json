@@ -1,0 +1,341 @@
+{
+  "source": "https://docs.apipost.net/docs/detail/739e2fbb6870000",
+  "issueId": "739e2fbb6870000",
+  "shared": {
+    "auth": [
+      "appid",
+      "et",
+      "sign",
+      "token"
+    ],
+    "envelope": [
+      "errcode",
+      "errmsg",
+      "data"
+    ]
+  },
+  "endpoints": {
+    "POST /v2/corpapi/msg/get-all-device": {
+      "name": "获取所有设备信息",
+      "responses": {
+        "成功": [
+          [
+            "members",
+            "array",
+            "",
+            1
+          ],
+          [
+            "members.avatar",
+            "string",
+            "用户头像url",
+            1
+          ],
+          [
+            "members.created",
+            "number",
+            "开户时间",
+            1
+          ],
+          [
+            "members.job_num",
+            "string",
+            "用户工",
+            1
+          ],
+          [
+            "members.name",
+            "string",
+            "用户",
+            1
+          ],
+          [
+            "members.phone",
+            "string",
+            "用户通讯手机号",
+            1
+          ],
+          [
+            "members.sex",
+            "number",
+            "性别 0 男性 1 女性",
+            1
+          ],
+          [
+            "members.state",
+            "number",
+            "用户状态 0 启用 1 停用",
+            1
+          ],
+          [
+            "members.user_id",
+            "number",
+            "用户ID",
+            1
+          ],
+          [
+            "members.user_num",
+            "string",
+            "用户微喇",
+            1
+          ]
+        ]
+      }
+    },
+    "POST /v2/corpapi/msg/get-all-group": {
+      "name": "获取所有群信息",
+      "responses": {
+        "成功": [
+          [
+            "groups",
+            "array",
+            "",
+            1
+          ],
+          [
+            "groups.avatar",
+            "string",
+            "群头像",
+            1
+          ],
+          [
+            "groups.created",
+            "number",
+            "群创建",
+            1
+          ],
+          [
+            "groups.id",
+            "number",
+            "群ID",
+            1
+          ],
+          [
+            "groups.member_count",
+            "number",
+            "群成员数量",
+            1
+          ],
+          [
+            "groups.name",
+            "string",
+            "群名称",
+            1
+          ]
+        ]
+      }
+    },
+    "POST /v2/corpapi/msg/get-all-member": {
+      "name": "获取所有成员信息(不包括设备)",
+      "responses": {
+        "成功": [
+          [
+            "members",
+            "array",
+            "",
+            1
+          ],
+          [
+            "members.avatar",
+            "string",
+            "用户头像url",
+            1
+          ],
+          [
+            "members.created",
+            "number",
+            "开户时间",
+            1
+          ],
+          [
+            "members.job_num",
+            "string",
+            "用户工",
+            1
+          ],
+          [
+            "members.model",
+            "string",
+            "手机机型",
+            1
+          ],
+          [
+            "members.name",
+            "string",
+            "用户",
+            1
+          ],
+          [
+            "members.phone",
+            "string",
+            "用户通讯手机号",
+            1
+          ],
+          [
+            "members.sex",
+            "number",
+            "性别 0 男性 1 女性",
+            1
+          ],
+          [
+            "members.state",
+            "number",
+            "用户状态 0 启用 1 停用",
+            1
+          ],
+          [
+            "members.user_id",
+            "number",
+            "用户ID",
+            1
+          ],
+          [
+            "members.user_num",
+            "string",
+            "用户微喇",
+            1
+          ]
+        ]
+      }
+    },
+    "POST /v2/corpapi/msg/get-group-history-msg": {
+      "name": "获取群历史消息",
+      "request": {
+        "bodyExample": [
+          "{",
+          "\t\"group_id\": 81000927, // 群ID",
+          "\t\"date\": \"2026-11-27\" // 日期",
+          "}"
+        ]
+      },
+      "responses": {
+        "成功": [
+          [
+            "messages",
+            "array",
+            "",
+            1
+          ],
+          [
+            "messages.content",
+            "string",
+            "",
+            1
+          ],
+          [
+            "messages.content.address",
+            "string",
+            "位置消息地址",
+            1
+          ],
+          [
+            "messages.content.duration",
+            "number",
+            "语音时长",
+            1
+          ],
+          [
+            "messages.content.file_name",
+            "string",
+            "文件",
+            1
+          ],
+          [
+            "messages.content.file_size",
+            "string",
+            "文件大小",
+            1
+          ],
+          [
+            "messages.content.file_url",
+            "string",
+            "文件url",
+            1
+          ],
+          [
+            "messages.content.image",
+            "string",
+            "图片消息",
+            1
+          ],
+          [
+            "messages.content.latitude",
+            "string",
+            "位置纬度",
+            1
+          ],
+          [
+            "messages.content.longitude",
+            "string",
+            "位置经度",
+            1
+          ],
+          [
+            "messages.content.name",
+            "string",
+            "位置消息名称",
+            1
+          ],
+          [
+            "messages.content.url",
+            "string",
+            "语音url",
+            1
+          ],
+          [
+            "messages.content.video_name",
+            "string",
+            "视频名称",
+            1
+          ],
+          [
+            "messages.content.video_size",
+            "string",
+            "视频大小",
+            1
+          ],
+          [
+            "messages.content.video_url",
+            "string",
+            "视频url",
+            1
+          ],
+          [
+            "messages.created",
+            "number",
+            "发送",
+            1
+          ],
+          [
+            "messages.msg_id",
+            "number",
+            "消息ID",
+            1
+          ],
+          [
+            "messages.type",
+            "number",
+            "消息类型0文本消息、1图片消息、2视频消息、3语音消息、4文件消息、6位置消息",
+            1
+          ],
+          [
+            "messages.user_id",
+            "number",
+            "发送者用户ID",
+            1
+          ]
+        ]
+      }
+    },
+    "POST /v2/corpapi/msg/ptt2audio": {
+      "name": "PTT转Audio",
+      "request": {
+        "bodyExample": [
+          "{",
+          "    \"url\":\"https://cdn.voischat.cn/weilacache/aud/corp/g/81000926/1795670995_3.ptt?duration=3\", \"format\":\"mp3\"",
+          "}"
+        ]
+      }
+    }
+  }
+}
